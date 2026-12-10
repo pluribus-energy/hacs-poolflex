@@ -1,0 +1,17 @@
+{
+  "domain": "poolflex",
+  "name": "PoolFlex",
+  "codeowners": [
+    "@williamrodz"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
+  "documentation": "https://www.getpoolflex.com/connect?program=hacs-integration",
+  "integration_type": "device",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://www.getpoolflex.com/connect?program=hacs-integration",
+  "requirements": [],
+  "version": "0.1.0"
+}

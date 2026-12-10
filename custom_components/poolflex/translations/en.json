@@ -1,0 +1,108 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a pool pump",
+        "description": "PoolFlex measures how long your pump runs during its schedule, from its power sensor. It never switches the pump in this version.",
+        "data": {
+          "label": "Name",
+          "power_entity": "Pump power sensor",
+          "switch_entity": "Pump switch (optional, never switched)",
+          "schedule_on": "Schedule on",
+          "schedule_off": "Schedule off",
+          "report": "Report this pump to PoolFlex"
+        },
+        "data_description": {
+          "power_entity": "A sensor measuring the pump's power, in W or kW.",
+          "schedule_on": "When the pump is meant to start, on Home Assistant's clock.",
+          "schedule_off": "When it's meant to stop. Earlier than the on time means the next day.",
+          "report": "Off unless you choose it. You'll need the code PoolFlex emails you."
+        }
+      },
+      "report": {
+        "title": "Report to PoolFlex",
+        "description": "Every minute, this sends PoolFlex the pump's power (current, and the last 24 hours as 5-minute averages), its schedule and run results, Home Assistant's time zone, and the versions of Home Assistant and this integration. Nothing else from your Home Assistant is sent: no other devices, no location, no address or passwords.\n\nGet a code at {connect_url}. Privacy policy: {privacy_url}. You can stop reporting at any time in this integration's options.",
+        "data": { "code": "Enrollment code" },
+        "data_description": { "code": "From PoolFlex's email, e.g. PFX-ABCD-2345." }
+      }
+    },
+    "error": {
+      "invalid_code": "That code isn't valid. It may be mistyped, expired, already used or replaced by a newer one.",
+      "cannot_connect": "Couldn't reach PoolFlex. Check the connection and try again.",
+      "rate_limited": "Too many attempts. Try again in an hour.",
+      "same_times": "The on and off times must differ."
+    },
+    "abort": {
+      "already_configured": "This power sensor already belongs to a PoolFlex pump."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PoolFlex options",
+        "menu_options": {
+          "pump": "Change the pump or schedule",
+          "start_reporting": "Start reporting to PoolFlex",
+          "stop_reporting": "Stop reporting to PoolFlex"
+        }
+      },
+      "pump": {
+        "title": "Pump and schedule",
+        "data": {
+          "power_entity": "Pump power sensor",
+          "switch_entity": "Pump switch (optional, never switched)",
+          "schedule_on": "Schedule on",
+          "schedule_off": "Schedule off"
+        }
+      },
+      "start_reporting": {
+        "title": "Report to PoolFlex",
+        "description": "Every minute, this sends PoolFlex the pump's power (current, and the last 24 hours as 5-minute averages), its schedule and run results, Home Assistant's time zone, and the versions of Home Assistant and this integration. Nothing else from your Home Assistant is sent.\n\nGet a code at {connect_url}. Privacy policy: {privacy_url}.",
+        "data": { "code": "Enrollment code" }
+      },
+      "stop_reporting": {
+        "title": "Stop reporting to PoolFlex",
+        "description": "Reports stop right away. PoolFlex keeps only a record that you agreed and then withdrew.",
+        "data": { "delete": "Your pump's data at PoolFlex" }
+      }
+    },
+    "error": {
+      "cannot_connect": "Couldn't reach PoolFlex, so nothing changed. Try again.",
+      "invalid_code": "That code isn't valid. It may be mistyped, expired, already used or replaced by a newer one.",
+      "rate_limited": "Too many attempts. Try again in an hour.",
+      "same_times": "The on and off times must differ."
+    }
+  },
+  "selector": {
+    "delete": {
+      "options": {
+        "later": "Delete it within 30 days",
+        "now": "Delete it now"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "run_status": {
+        "name": "Run status",
+        "state": {
+          "waiting": "Waiting for the schedule",
+          "running": "In the scheduled window",
+          "complete": "Complete",
+          "partial": "Partial",
+          "none": "Didn't run"
+        }
+      },
+      "ran_minutes": { "name": "Ran this window" }
+    },
+    "binary_sensor": {
+      "reporting": { "name": "Reporting to PoolFlex" }
+    }
+  },
+  "issues": {
+    "token_rejected": {
+      "title": "PoolFlex stopped accepting reports from {pump}",
+      "description": "PoolFlex rejected this pump's token, so reporting has stopped. This happens when reporting was withdrawn or the pump was removed at PoolFlex. To report again, get a new code at getpoolflex.com/connect and enter it in this integration's options under \"Start reporting to PoolFlex\"."
+    }
+  }
+}
