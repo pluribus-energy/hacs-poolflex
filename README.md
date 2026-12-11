@@ -16,6 +16,13 @@ For each pump you add (Settings → Devices & services → Add integration → P
 | Ran this window | Minutes the pump ran in the current or most recent window |
 | Reporting to PoolFlex | Whether the last report went through (only while reporting is on) |
 
+### Pump type
+
+Choose it when you add the pump, or later under Configure → "Change the pump, its type or schedule".
+
+- **Fixed speed:** one speed, switched on and off by a schedule. You enter the schedule, and each window is judged as described below.
+- **Variable speed:** the pump has its own controller and schedule, and the switch in front of it only supplies power, so it stays on. You don't enter a schedule. Run status shows "Learning the pump's run" for now: a later version learns the pump's daily run from its power and judges each day against it.
+
 The pump counts as running when its 5-minute average power is at least 80% of its steady peak (the highest 5-minute average in 24 hours), and never below 0.05 kW. A window is complete when it ran to within 10 minutes of its scheduled length.
 
 ## Reporting to PoolFlex (optional)

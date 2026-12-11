@@ -3,6 +3,10 @@
 Observe-only (phase 1): the pump switch is never touched. The makeup decision is still
 made at each window's end, as the PoolFlex agent makes it, and reported as "unsupported"
 when the run was short, since this integration doesn't extend runs yet.
+
+A variable-speed pump runs on its own controller's schedule, so it has no window here:
+its run status is "learning" until its expected run can be learned from its power
+(docs/hacs-integration-plan.md, "Pump types"), and no makeup is ever decided for it.
 """
 
 from __future__ import annotations
@@ -23,8 +27,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from . import api, core
 from .const import (
-    CONF_LABEL, CONF_OFF, CONF_ON, CONF_POWER, CONF_TOKEN, CONF_UNIT_ID, DOMAIN, HISTORY_S,
-    ISSUE_TOKEN_REJECTED, STEP_S, UPDATE_INTERVAL_S, VERSION,
+    CONF_LABEL, CONF_OFF, CONF_ON, CONF_POWER, CONF_PUMP_TYPE, CONF_TOKEN, CONF_UNIT_ID, DOMAIN,
+    HISTORY_S, ISSUE_TOKEN_REJECTED, PUMP_FIXED, PUMP_VARIABLE, STEP_S, UPDATE_INTERVAL_S, VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +53,11 @@ class PoolFlexCoordinator(DataUpdateCoordinator[dict]):
     @property
     def conf(self) -> dict:
         return {**self.entry.data, **self.entry.options}
+
+    @property
+    def pump_type(self) -> str:
+        """Entries made before pump types are fixed speed."""
+        return PUMP_VARIABLE if self.conf.get(CONF_PUMP_TYPE) == PUMP_VARIABLE else PUMP_FIXED
 
     @property
     def enrolled(self) -> bool:
@@ -95,9 +104,14 @@ class PoolFlexCoordinator(DataUpdateCoordinator[dict]):
             raw.append(before[-1])
         if power_kw is not None:
             raw.append(power_kw)
-        on, off = hhmm(conf.get(CONF_ON)), hhmm(conf.get(CONF_OFF))
-        status = core.run_status(on, off, tz, series, STEP_S, now)
-        makeup = await self._makeup(on, off, tz, series, power_kw, now)
+        if self.pump_type == PUMP_VARIABLE:
+            on = off = None
+            status = {"status": "learning", "ran_min": None}
+            makeup = None
+        else:
+            on, off = hhmm(conf.get(CONF_ON)), hhmm(conf.get(CONF_OFF))
+            status = core.run_status(on, off, tz, series, STEP_S, now)
+            makeup = await self._makeup(on, off, tz, series, power_kw, now)
 
         data = {
             "power_kw": power_kw, "peak_kw": round(max(raw), 4) if raw else None,
@@ -137,6 +151,7 @@ class PoolFlexCoordinator(DataUpdateCoordinator[dict]):
             "power_kw": data["power_kw"],
             "peak_kw": data["peak_kw"],
             "schedule": {"on": on, "off": off},
+            "pump": {"type": self.pump_type, "power": "always_on" if self.pump_type == PUMP_VARIABLE else "scheduled"},
             "history": {"start": data["start"], "step_s": STEP_S, "values": [v for _, v in data["series"]]},
             "makeup": data["makeup"],
             "generated_at": data["now"],

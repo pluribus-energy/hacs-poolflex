@@ -1,6 +1,7 @@
 """Setup and options for one pump.
 
-Setup asks for the pump's power sensor (and, optionally, its switch), its schedule, and
+Setup asks for the pump's power sensor (and, optionally, its switch), its type, its schedule
+(fixed-speed pumps only: a variable-speed pump runs on its own controller's schedule), and
 whether to report to PoolFlex. Reporting is off unless the owner ticks it and enters the
 code PoolFlex emailed them after signing up at getpoolflex.com/connect.
 """
@@ -21,8 +22,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import api
 from .const import (
-    CONF_CODE, CONF_LABEL, CONF_OFF, CONF_ON, CONF_POWER, CONF_REPORT, CONF_SWITCH, CONF_TOKEN,
-    CONF_UNIT_ID, CONNECT_URL, DOMAIN, ISSUE_TOKEN_REJECTED, PRIVACY_URL, VERSION,
+    CONF_CODE, CONF_LABEL, CONF_OFF, CONF_ON, CONF_POWER, CONF_PUMP_TYPE, CONF_REPORT, CONF_SWITCH,
+    CONF_TOKEN, CONF_UNIT_ID, CONNECT_URL, DOMAIN, ISSUE_TOKEN_REJECTED, PRIVACY_URL, PUMP_FIXED,
+    PUMP_TYPES, PUMP_VARIABLE, VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,9 +37,21 @@ def _pump_schema(d: dict) -> vol.Schema:
             selector.EntitySelectorConfig(domain="sensor", device_class="power")),
         vol.Optional(CONF_SWITCH, description={"suggested_value": d.get(CONF_SWITCH)}): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="switch")),
+        vol.Required(CONF_PUMP_TYPE, default=d.get(CONF_PUMP_TYPE, PUMP_FIXED)): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=PUMP_TYPES, translation_key=CONF_PUMP_TYPE,
+                                          mode=selector.SelectSelectorMode.LIST)),
+    })
+
+
+def _schedule_schema(d: dict) -> vol.Schema:
+    return vol.Schema({
         vol.Required(CONF_ON, default=d.get(CONF_ON, "08:00:00")): selector.TimeSelector(),
         vol.Required(CONF_OFF, default=d.get(CONF_OFF, "16:00:00")): selector.TimeSelector(),
     })
+
+
+def _schedule_errors(user_input: dict) -> dict[str, str]:
+    return {"base": "same_times"} if user_input[CONF_ON][:5] == user_input[CONF_OFF][:5] else {}
 
 
 def _code_schema() -> vol.Schema:
@@ -72,29 +86,41 @@ class PoolFlexConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._options: dict[str, Any] = {}
+        self._report = False
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_POWER])
             self._abort_if_unique_id_configured()
-            if user_input[CONF_ON][:5] == user_input[CONF_OFF][:5]:
-                errors["base"] = "same_times"
-            else:
-                st = self.hass.states.get(user_input[CONF_POWER])
-                self._data = {
-                    CONF_LABEL: (user_input.get(CONF_LABEL) or "").strip()
-                    or (st.name if st else "") or "Pool pump",
-                    CONF_POWER: user_input[CONF_POWER],
-                    CONF_SWITCH: user_input.get(CONF_SWITCH),
-                }
-                self._options = {CONF_ON: user_input[CONF_ON], CONF_OFF: user_input[CONF_OFF]}
-                if user_input.get(CONF_REPORT):
-                    return await self.async_step_report()
-                return self._create()
+            st = self.hass.states.get(user_input[CONF_POWER])
+            self._data = {
+                CONF_LABEL: (user_input.get(CONF_LABEL) or "").strip()
+                or (st.name if st else "") or "Pool pump",
+                CONF_POWER: user_input[CONF_POWER],
+                CONF_SWITCH: user_input.get(CONF_SWITCH),
+            }
+            self._options = {CONF_PUMP_TYPE: user_input[CONF_PUMP_TYPE]}
+            self._report = bool(user_input.get(CONF_REPORT))
+            if user_input[CONF_PUMP_TYPE] == PUMP_FIXED:
+                return await self.async_step_schedule()
+            return await self._after_pump()
         schema = vol.Schema({vol.Optional(CONF_LABEL): selector.TextSelector()}).extend(_pump_schema({}).schema)
         schema = schema.extend({vol.Required(CONF_REPORT, default=False): selector.BooleanSelector()})
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+        return self.async_show_form(step_id="user", data_schema=schema)
+
+    async def async_step_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _schedule_errors(user_input)
+            if not errors:
+                self._options.update({CONF_ON: user_input[CONF_ON], CONF_OFF: user_input[CONF_OFF]})
+                return await self._after_pump()
+        return self.async_show_form(step_id="schedule", data_schema=_schedule_schema({}), errors=errors)
+
+    async def _after_pump(self) -> ConfigFlowResult:
+        if self._report:
+            return await self.async_step_report()
+        return self._create()
 
     async def async_step_report(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -124,15 +150,24 @@ class PoolFlexOptionsFlow(OptionsFlow):
 
     async def async_step_pump(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         conf = {**self.config_entry.data, **self.config_entry.options}
+        if user_input is not None:
+            self.hass.config_entries.async_update_entry(self.config_entry, data={
+                **self.config_entry.data, CONF_POWER: user_input[CONF_POWER], CONF_SWITCH: user_input.get(CONF_SWITCH)})
+            # Keep the schedule when switching to variable speed, so switching back pre-fills it.
+            self._new = {**self.config_entry.options, CONF_PUMP_TYPE: user_input[CONF_PUMP_TYPE]}
+            if user_input[CONF_PUMP_TYPE] == PUMP_FIXED:
+                return await self.async_step_schedule()
+            return self.async_create_entry(data=self._new)
+        return self.async_show_form(step_id="pump", data_schema=_pump_schema(conf))
+
+    async def async_step_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input[CONF_ON][:5] == user_input[CONF_OFF][:5]:
-                errors["base"] = "same_times"
-            else:
-                self.hass.config_entries.async_update_entry(self.config_entry, data={
-                    **self.config_entry.data, CONF_POWER: user_input[CONF_POWER], CONF_SWITCH: user_input.get(CONF_SWITCH)})
-                return self.async_create_entry(data={CONF_ON: user_input[CONF_ON], CONF_OFF: user_input[CONF_OFF]})
-        return self.async_show_form(step_id="pump", data_schema=_pump_schema(conf), errors=errors)
+            errors = _schedule_errors(user_input)
+            if not errors:
+                return self.async_create_entry(data={**self._new, CONF_ON: user_input[CONF_ON], CONF_OFF: user_input[CONF_OFF]})
+        return self.async_show_form(step_id="schedule", data_schema=_schedule_schema(dict(self.config_entry.options)),
+                                    errors=errors)
 
     async def async_step_start_reporting(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}

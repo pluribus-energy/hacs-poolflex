@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 DOMAIN = "poolflex"
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 PROGRAM = "hacs-integration"
 
 # Only for development: point the integration at a local copy of the site.
@@ -22,6 +22,13 @@ CONF_REPORT = "report"
 CONF_CODE = "code"
 CONF_UNIT_ID = "unit_id"
 CONF_TOKEN = "token"
+CONF_PUMP_TYPE = "pump_type"
+
+# "fixed": single speed, judged against the schedule entered here. "variable": a variable-speed
+# pump with its own controller and schedule; its relay only supplies power (stays on).
+PUMP_FIXED = "fixed"
+PUMP_VARIABLE = "variable"
+PUMP_TYPES = [PUMP_FIXED, PUMP_VARIABLE]
 
 UPDATE_INTERVAL_S = 60
 HISTORY_S = 24 * 3600

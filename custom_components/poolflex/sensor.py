@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import PoolFlexConfigEntry
 from .entity import PoolFlexEntity
 
-STATUSES = ["waiting", "running", "complete", "partial", "none"]
+STATUSES = ["waiting", "running", "complete", "partial", "none", "learning"]
 
 
 def _iso(ts: float | None) -> str | None:
@@ -39,6 +39,7 @@ class RunStatusSensor(PoolFlexEntity, SensorEntity):
         run = data.get("run") or {}
         makeup = data.get("makeup") or {}
         return {
+            "pump_type": self.coordinator.pump_type,
             "window_date": run.get("window_date"),
             "window_start": _iso(run.get("start")),
             "window_end": _iso(run.get("end")),

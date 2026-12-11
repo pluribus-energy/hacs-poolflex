@@ -38,8 +38,13 @@ def _entry(token: str | None = "pfu_test") -> MockConfigEntry:
 async def test_setup_without_reporting_sends_nothing(ha, aioclient_mock):
     r = await ha.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     r = await ha.config_entries.flow.async_configure(r["flow_id"], {
-        "power_entity": POWER, "switch_entity": SWITCH, "schedule_on": "08:00:00", "schedule_off": "16:00:00", "report": False})
+        "power_entity": POWER, "switch_entity": SWITCH, "pump_type": "fixed", "report": False})
+    assert r["step_id"] == "schedule"
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"schedule_on": "08:00:00", "schedule_off": "08:00:00"})
+    assert r["errors"] == {"base": "same_times"}
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"schedule_on": "08:00:00", "schedule_off": "16:00:00"})
     assert r["type"] is FlowResultType.CREATE_ENTRY
+    assert r["options"] == {"pump_type": "fixed", "schedule_on": "08:00:00", "schedule_off": "16:00:00"}
     assert r["title"] == "Pool pump power" and "token" not in r["data"]
     await ha.async_block_till_done()
     assert aioclient_mock.call_count == 0
@@ -53,7 +58,8 @@ async def test_setup_with_code_enrolls_then_reports(ha, aioclient_mock):
     aioclient_mock.post(INGEST, json={"ok": True})
     r = await ha.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     r = await ha.config_entries.flow.async_configure(r["flow_id"], {
-        "label": "Backyard pool", "power_entity": POWER, "schedule_on": "08:00:00", "schedule_off": "16:00:00", "report": True})
+        "label": "Backyard pool", "power_entity": POWER, "pump_type": "fixed", "report": True})
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"schedule_on": "08:00:00", "schedule_off": "16:00:00"})
     assert r["step_id"] == "report" and "getpoolflex.com/connect" in r["description_placeholders"]["connect_url"]
     r = await ha.config_entries.flow.async_configure(r["flow_id"], {"code": " pfx-abcd-2345 "})
     assert r["type"] is FlowResultType.CREATE_ENTRY and r["data"]["unit_id"] == "hacs-1234abcd"
@@ -70,16 +76,17 @@ async def test_setup_with_code_enrolls_then_reports(ha, aioclient_mock):
     assert body["timezone"] == "America/Puerto_Rico" and body["ha_url"] is None
     assert body["power_kw"] == 1.1 and body["schedule"] == {"on": "08:00", "off": "16:00"}
     assert body["history"]["step_s"] == 300 and 288 <= len(body["history"]["values"]) <= 289
+    assert body["pump"] == {"type": "fixed", "power": "scheduled"}
     assert set(body) == {"hostname", "name", "device_class", "version", "timezone", "ha_url", "power_kw", "peak_kw",
-                         "schedule", "history", "makeup", "generated_at", "errors"}
+                         "schedule", "pump", "history", "makeup", "generated_at", "errors"}
     assert ha.states.get("binary_sensor.backyard_pool_reporting_to_poolflex").state == "on"
 
 
 async def test_bad_code_shows_error(ha, aioclient_mock):
     aioclient_mock.post(ENROLL, status=400, json={"error": "This code isn't valid."})
     r = await ha.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    r = await ha.config_entries.flow.async_configure(r["flow_id"], {
-        "power_entity": POWER, "schedule_on": "08:00:00", "schedule_off": "16:00:00", "report": True})
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"power_entity": POWER, "pump_type": "fixed", "report": True})
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"schedule_on": "08:00:00", "schedule_off": "16:00:00"})
     r = await ha.config_entries.flow.async_configure(r["flow_id"], {"code": "PFX-AAAA-BBBB"})
     assert r["type"] is FlowResultType.FORM and r["errors"] == {"code": "invalid_code"}
 
@@ -158,3 +165,48 @@ async def test_start_reporting_later_from_options(ha, aioclient_mock):
     await ha.async_block_till_done()
     assert entry.data["token"] == "pfu_new"
     assert any(str(c[1]) == INGEST and c[3]["Authorization"] == "Bearer pfu_new" for c in aioclient_mock.mock_calls)
+
+
+async def test_variable_speed_pump_skips_the_schedule_and_reports_always_on(ha, aioclient_mock):
+    aioclient_mock.post(ENROLL, json={"ok": True, "unitId": "hacs-1234abcd", "token": "pfu_secret"})
+    aioclient_mock.post(INGEST, json={"ok": True})
+    r = await ha.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {
+        "power_entity": POWER, "switch_entity": SWITCH, "pump_type": "variable", "report": True})
+    assert r["step_id"] == "report"  # no schedule step
+    r = await ha.config_entries.flow.async_configure(r["flow_id"], {"code": "PFX-ABCD-2345"})
+    assert r["type"] is FlowResultType.CREATE_ENTRY and r["options"] == {"pump_type": "variable"}
+    await ha.async_block_till_done()
+
+    report = [c for c in aioclient_mock.mock_calls if str(c[1]) == INGEST][0][2]
+    assert report["pump"] == {"type": "variable", "power": "always_on"}
+    assert report["schedule"] == {"on": None, "off": None} and report["makeup"] is None
+    status = ha.states.get("sensor.pool_pump_power_run_status")
+    assert status.state == "learning" and status.attributes["pump_type"] == "variable"
+    assert ha.states.get("sensor.pool_pump_power_ran_this_window").state == "unknown"
+    assert ha.states.get(SWITCH).state == "on"  # never touched
+
+
+async def test_changing_pump_type_in_options(ha, aioclient_mock):
+    entry = _entry(token=None)
+    entry.add_to_hass(ha)
+    await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get("sensor.pool_pump_run_status").attributes["pump_type"] == "fixed"  # older entries
+
+    # To variable speed: no schedule step; the old schedule is kept for switching back.
+    r = await ha.config_entries.options.async_init(entry.entry_id)
+    r = await ha.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pump"})
+    r = await ha.config_entries.options.async_configure(r["flow_id"], {"power_entity": POWER, "pump_type": "variable"})
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {"pump_type": "variable", "schedule_on": "08:00:00", "schedule_off": "16:00:00"}
+    await ha.async_block_till_done()
+    assert ha.states.get("sensor.pool_pump_run_status").state == "learning"
+
+    # Back to fixed: the schedule step is pre-filled.
+    r = await ha.config_entries.options.async_init(entry.entry_id)
+    r = await ha.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pump"})
+    r = await ha.config_entries.options.async_configure(r["flow_id"], {"power_entity": POWER, "pump_type": "fixed"})
+    assert r["step_id"] == "schedule"
+    r = await ha.config_entries.options.async_configure(r["flow_id"], {"schedule_on": "09:00:00", "schedule_off": "17:00:00"})
+    assert entry.options == {"pump_type": "fixed", "schedule_on": "09:00:00", "schedule_off": "17:00:00"}
