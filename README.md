@@ -4,6 +4,8 @@ Watch your pool pump against its schedule and see whether each scheduled run com
 
 This version is **observe-only**: it never switches the pump.
 
+The PoolFlex icon and logo show in Home Assistant 2026.3 and later; older versions show a placeholder.
+
 ## What it does
 
 For each pump you add (Settings → Devices & services → Add integration → PoolFlex):

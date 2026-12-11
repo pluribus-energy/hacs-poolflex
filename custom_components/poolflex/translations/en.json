@@ -13,6 +13,7 @@
           "report": "Report this pump to PoolFlex"
         },
         "data_description": {
+          "label": "Shown in Home Assistant, and to PoolFlex if you report. Leave blank to use the power sensor's name.",
           "power_entity": "A sensor measuring the pump's power, in W or kW.",
           "schedule_on": "When the pump is meant to start, on Home Assistant's clock.",
           "schedule_off": "When it's meant to stop. Earlier than the on time means the next day.",
